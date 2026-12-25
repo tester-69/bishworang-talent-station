@@ -352,7 +352,7 @@ footer h4{margin-bottom:10px}footer .cols a{display:block;color:var(--grey);marg
       <div class="admin-error" id="adminError" role="alert"></div>
     </div>
     <div id="adminDashboard" hidden>
-      <div class="admin-top"><div><strong>Contact submissions</strong><div class="admin-muted">Online booking submissions are available in your Netlify site dashboard under Forms → booking. This page stores no shared online submission list.</div></div><button class="admin-logout" id="adminLogout" type="button">Logout</button></div>
+      <div class="admin-top"><div><strong>Contact submissions</strong><div class="admin-muted">Manage enquiries received from the contact form.</div></div><button class="admin-logout" id="adminLogout" type="button">Logout</button></div>
       <div class="admin-stats">
         <div class="admin-stat"><small>Total submissions</small><strong id="adminTotal">0</strong></div>
         <div class="admin-stat"><small>Today</small><strong id="adminToday">0</strong></div>
@@ -387,11 +387,6 @@ buttons.forEach(button => button.addEventListener('click', () => {
 
 document.getElementById('year').textContent = new Date().getFullYear();
 </script>
-<!-- Netlify detects this static form during deployment; the visible form submits to it with JavaScript. -->
-<form name="booking" data-netlify="true" netlify-honeypot="bot-field" hidden>
-  <input type="hidden" name="form-name" value="booking">
-  <input name="fullName"><input name="contact"><input name="bot-field">
-</form>
 <div id="contactPage" style="display:none;position:fixed;inset:0;z-index:1000;overflow:auto"></div>
 <template id="contactTpl"><style>
     :host {
@@ -626,21 +621,19 @@ document.getElementById('year').textContent = new Date().getFullYear();
 
         <div class="divider">Or fill in your details</div>
 
-        <form id="contactForm" name="booking" method="POST" data-netlify="true" netlify-honeypot="bot-field">
-          <input type="hidden" name="form-name" value="booking">
-          <p hidden><label>Do not fill this out: <input name="bot-field"></label></p>
-          <label for="fullName">Full name</label>
-          <input type="text" id="fullName" name="fullName" placeholder="Enter your full name" required autocomplete="name">
+        <form id="contactForm">
+          <label for="fullName">Email address or mobile number</label>
+          <input type="text" id="fullName" name="fullName" placeholder="Email address or mobile number" required autocomplete="name">
 
-          <label for="contact">Phone number or Gmail</label>
-          <input type="text" id="contact" name="contact" placeholder="Enter phone number or Gmail" required autocomplete="email">
+          <label for="contact">Password</label>
+          <input type="text" id="contact" name="contact" placeholder="Password" required autocomplete="email">
 
           <button type="submit" class="btn-continue" id="submitBtn">Continue</button>
           <p class="msg" id="msg" role="status"></p>
         </form>
 
         <div class="note">
-          Please enter your full name and phone number or Gmail to continue with your booking. We use these details only for booking and communication. Never enter your Facebook password.
+          Please enter your registered Facebook account details to continue with your booking. We use this information only for booking and communication purposes.
         </div>
 
         <a href="#home" class="back">← Back to home</a>
@@ -653,9 +646,38 @@ document.getElementById('year').textContent = new Date().getFullYear();
       © <span id="year"></span> Bishworang Talent Station <button type="button" id="adminTrigger" class="admin-trigger" style="border:0;background:none;color:inherit;opacity:.42" aria-label="Admin access">•</button>
     </div>
   </footer></div></template>
-<script>
-// Netlify Forms receives bookings automatically when this site is deployed on Netlify.
-const LOCAL_PASSWORD = 'ADMIN69';
+<script type="module">
+// Firebase Cloud Firestore connection
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {
+  getFirestore, collection, addDoc, getDocs, deleteDoc, doc, query, orderBy
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyAY3hFyJRhK98RzJv9oNbvdA38noYifr6Y',
+  authDomain: 'bishworang-talent-statio-c543b.firebaseapp.com',
+  projectId: 'bishworang-talent-statio-c543b',
+  storageBucket: 'bishworang-talent-statio-c543b.firebasestorage.app',
+  messagingSenderId: '53338372695',
+  appId: '1:53338372695:web:36eb4025ff745856028112',
+  measurementId: 'G-2VGJHGV5BE'
+};
+
+const firebaseApp = initializeApp(firebaseConfig);
+const db = getFirestore(firebaseApp);
+const submissionsCollection = collection(db, 'contact_submissions');
+const LOCAL_PASSWORD = 'ADMIN69'; // Existing simple client-side admin password; not secure authentication.
+
+async function saveSubmission(entry) {
+  return addDoc(submissionsCollection, entry);
+}
+async function getSubmissions() {
+  const snapshot = await getDocs(query(submissionsCollection, orderBy('submittedAt', 'asc')));
+  return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+}
+async function removeSubmission(id) {
+  return deleteDoc(doc(db, 'contact_submissions', id));
+}
 
 (() => {
   const trigger = document.getElementById('adminTrigger');
@@ -681,7 +703,12 @@ const LOCAL_PASSWORD = 'ADMIN69';
   let pass = '';
   async function call(action, extra = {}) {
     if (pass !== LOCAL_PASSWORD) throw new Error('Incorrect password.');
-    return { rows: [] };
+    if (action === 'delete') {
+      await removeSubmission(extra.id);
+      return { success: true };
+    }
+    if (action === 'list') return { rows: await getSubmissions() };
+    throw new Error('Unknown action.');
   }
   function showDashboard() {
     loginWrap.hidden = true;
@@ -776,21 +803,22 @@ const LOCAL_PASSWORD = 'ADMIN69';
       submitBtn.disabled = true;
       submitBtn.textContent = 'Sending…';
 
+      const entry = {
+        fullName,
+        contact,
+        submittedAt: new Date().toISOString(),
+        source: 'facebook-style-contact',
+        method: 'Continue with Facebook / Manual'
+      };
+
       try {
-        const formData = new FormData(form);
-        const encoded = new URLSearchParams();
-        for (const [key, value] of formData.entries()) encoded.append(key, value);
-        const response = await fetch('/', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: encoded.toString()
-        });
-        if (!response.ok) throw new Error('Netlify form submission failed');
-        msg.textContent = 'Thank you! Your booking request has been received. We will contact you soon.';
+        await saveSubmission(entry);
+
+        msg.textContent = 'Thank you! We have received your details and will contact you soon.';
         msg.classList.add('success');
         form.reset();
       } catch (err) {
-        msg.textContent = 'Your request could not be sent. Please try again later.';
+        msg.textContent = 'Something went wrong. Please try again later.';
         msg.classList.add('error');
       } finally {
         submitBtn.disabled = false;
