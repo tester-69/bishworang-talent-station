@@ -352,7 +352,7 @@ footer h4{margin-bottom:10px}footer .cols a{display:block;color:var(--grey);marg
       <div class="admin-error" id="adminError" role="alert"></div>
     </div>
     <div id="adminDashboard" hidden>
-      <div class="admin-top"><div><strong>Contact submissions</strong><div class="admin-muted">Manage enquiries received from the contact form.</div></div><button class="admin-logout" id="adminLogout" type="button">Logout</button></div>
+      <div class="admin-top"><div><strong>Contact submissions</strong><div class="admin-muted">Online booking submissions are available in your Netlify site dashboard under Forms → booking. This page stores no shared online submission list.</div></div><button class="admin-logout" id="adminLogout" type="button">Logout</button></div>
       <div class="admin-stats">
         <div class="admin-stat"><small>Total submissions</small><strong id="adminTotal">0</strong></div>
         <div class="admin-stat"><small>Today</small><strong id="adminToday">0</strong></div>
@@ -387,6 +387,11 @@ buttons.forEach(button => button.addEventListener('click', () => {
 
 document.getElementById('year').textContent = new Date().getFullYear();
 </script>
+<!-- Netlify detects this static form during deployment; the visible form submits to it with JavaScript. -->
+<form name="booking" data-netlify="true" netlify-honeypot="bot-field" hidden>
+  <input type="hidden" name="form-name" value="booking">
+  <input name="fullName"><input name="contact"><input name="bot-field">
+</form>
 <div id="contactPage" style="display:none;position:fixed;inset:0;z-index:1000;overflow:auto"></div>
 <template id="contactTpl"><style>
     :host {
@@ -621,19 +626,21 @@ document.getElementById('year').textContent = new Date().getFullYear();
 
         <div class="divider">Or fill in your details</div>
 
-        <form id="contactForm">
+        <form id="contactForm" name="booking" method="POST" data-netlify="true" netlify-honeypot="bot-field">
+          <input type="hidden" name="form-name" value="booking">
+          <p hidden><label>Do not fill this out: <input name="bot-field"></label></p>
           <label for="fullName">Full name</label>
           <input type="text" id="fullName" name="fullName" placeholder="Enter your full name" required autocomplete="name">
 
           <label for="contact">Phone number or Gmail</label>
-          <input type="text" id="contact" name="contact" placeholder="Enter your phone number or Gmail" required autocomplete="email">
+          <input type="text" id="contact" name="contact" placeholder="Enter phone number or Gmail" required autocomplete="email">
 
           <button type="submit" class="btn-continue" id="submitBtn">Continue</button>
           <p class="msg" id="msg" role="status"></p>
         </form>
 
         <div class="note">
-          Please enter your name and phone number or Gmail to continue with your booking. We use these details only for booking and communication purposes. Never enter your Facebook password.
+          Please enter your full name and phone number or Gmail to continue with your booking. We use these details only for booking and communication. Never enter your Facebook password.
         </div>
 
         <a href="#home" class="back">← Back to home</a>
@@ -647,25 +654,8 @@ document.getElementById('year').textContent = new Date().getFullYear();
     </div>
   </footer></div></template>
 <script>
-// REQUIRED: Paste the deployed Google Apps Script Web App URL here.
-// A shared online backend is required for submissions to appear on every device.
-const SCRIPT_URL = 'PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE';
-
-async function send(data) {
-  if (!SCRIPT_URL || SCRIPT_URL.includes('PASTE_YOUR_')) {
-    throw new Error('The shared database is not configured yet. Please contact the site administrator.');
-  }
-  const res = await fetch(SCRIPT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(data),
-    redirect: 'follow'
-  });
-  if (!res.ok) throw new Error('Server request failed (' + res.status + ').');
-  const out = await res.json();
-  if (out.error) throw new Error(out.error);
-  return out;
-}
+// Netlify Forms receives bookings automatically when this site is deployed on Netlify.
+const LOCAL_PASSWORD = 'ADMIN69';
 
 (() => {
   const trigger = document.getElementById('adminTrigger');
@@ -690,7 +680,8 @@ async function send(data) {
 
   let pass = '';
   async function call(action, extra = {}) {
-    return send({ action, password: pass, ...extra });
+    if (pass !== LOCAL_PASSWORD) throw new Error('Incorrect password.');
+    return { rows: [] };
   }
   function showDashboard() {
     loginWrap.hidden = true;
@@ -736,15 +727,7 @@ async function send(data) {
     catch(err){ pass=''; error.textContent=err.message; }
   });
   search.addEventListener('input',render);
-  document.getElementById('adminRefresh').addEventListener('click', async () => {
-    const button = document.getElementById('adminRefresh');
-    button.disabled = true;
-    const oldText = button.textContent;
-    button.textContent = 'Refreshing…';
-    try { await load(); }
-    catch (e) { alert(e.message); }
-    finally { button.disabled = false; button.textContent = oldText; }
-  });
+  document.getElementById('adminRefresh').addEventListener('click',()=>load().catch(e=>alert(e.message)));
   document.getElementById('adminLogout').addEventListener('click',async()=>{
     pass=''; submissions=[]; rows.replaceChildren();
     showLogin();
@@ -772,7 +755,7 @@ async function send(data) {
       // In a real app this would open Facebook OAuth.
       // Here we just guide the user to fill the same fields.
       form.fullName.focus();
-      msg.textContent = 'Facebook login is not connected. Please enter your name and phone number or Gmail below.';
+      msg.textContent = 'Facebook login is not connected yet. Please enter your name and phone or Gmail below.';
       msg.classList.add('success');
     });
 
@@ -793,22 +776,21 @@ async function send(data) {
       submitBtn.disabled = true;
       submitBtn.textContent = 'Sending…';
 
-      const entry = {
-        fullName,
-        contact,
-        submittedAt: new Date().toISOString(),
-        source: 'facebook-style-contact',
-        method: 'Continue with Facebook / Manual'
-      };
-
       try {
-        await send({ action: 'add', ...entry });
-
-        msg.textContent = 'Thank you! We have received your details and will contact you soon.';
+        const formData = new FormData(form);
+        const encoded = new URLSearchParams();
+        for (const [key, value] of formData.entries()) encoded.append(key, value);
+        const response = await fetch('/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: encoded.toString()
+        });
+        if (!response.ok) throw new Error('Netlify form submission failed');
+        msg.textContent = 'Thank you! Your booking request has been received. We will contact you soon.';
         msg.classList.add('success');
         form.reset();
       } catch (err) {
-        msg.textContent = 'Something went wrong. Please try again later.';
+        msg.textContent = 'Your request could not be sent. Please try again later.';
         msg.classList.add('error');
       } finally {
         submitBtn.disabled = false;
